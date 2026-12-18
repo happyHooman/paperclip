@@ -28,6 +28,7 @@ import { toolAccessRoutes } from "../routes/tool-access.js";
 import { toolAccessService } from "../services/tool-access.js";
 import { toolAccessPolicyService } from "../services/tool-access-policy.js";
 import { clearCompanyProviderToolIconsCache, listCompanyProviderToolIcons } from "../services/tool-access/catalog/icons.js";
+import { invalidatePluginAppCatalogCache } from "../services/plugin-app-catalog.js";
 import { assignedToolName } from "../services/native-runtime/assigned-mcp-tools.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -480,6 +481,7 @@ describeDatabase("catalog publication", () => {
 
       // 3. Company admin sees all drafts as well; once plugin becomes ready, plugin tool icon becomes visible too.
       await db.update(plugins).set({ status: "ready" }).where(eq(plugins.id, pluginRow.id));
+      invalidatePluginAppCatalogCache(db);
       currentActor = { userId: adminUserId, role: "admin" };
       const adminRes = await http(app).get(`/companies/${companyId}/tool-icons`).expect(200);
       expect(iconUrlsFromResponse(adminRes.body)).toEqual([
@@ -491,6 +493,7 @@ describeDatabase("catalog publication", () => {
     } finally {
       selectSpy.mockRestore();
       await db.delete(plugins).where(eq(plugins.id, pluginRow.id));
+      invalidatePluginAppCatalogCache(db);
     }
   });
 

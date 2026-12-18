@@ -30,7 +30,7 @@ import {
 } from "@paperclipai/shared";
 import { toolAccessService, type McpToolDescriptor } from "../services/tool-access.js";
 import { createToolGatewayService } from "../services/tool-gateway.js";
-import { retirePluginAppConnections } from "../services/plugin-app-catalog.js";
+import { invalidatePluginAppCatalogCache, retirePluginAppConnections } from "../services/plugin-app-catalog.js";
 import { connectorKeyForConnection } from "../services/connector-telemetry.js";
 import { toolAccessRoutes } from "../routes/tool-access.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -200,6 +200,7 @@ const support = await getEmbeddedPostgresTestSupport();
 
     const [plugin] = await db.insert(plugins).values({ pluginKey: PLUGIN_KEY, packageName: "@paperclipai/test-circleback-parity", version: fixtureManifest.version,
       manifestJson: fixtureManifest, status: "ready" }).returning();
+    invalidatePluginAppCatalogCache(db);
     // Rule 1: enabling the plugin adds the namespaced connector type and nothing else.
     const slugs = await f.gallerySlugs();
     expect(slugs).toEqual(expect.arrayContaining(["circleback", PLUGIN_SLUG]));
@@ -252,6 +253,7 @@ const support = await getEmbeddedPostgresTestSupport();
     // and removes the tools from discovery and invocation. Built-in Circleback
     // is untouched.
     await db.update(plugins).set({ status: "disabled" }).where(eq(plugins.id, plugin.id));
+    invalidatePluginAppCatalogCache(db);
     expect(await f.gallerySlugs()).not.toContain(PLUGIN_SLUG);
     expect(await f.gallerySlugs()).toContain("circleback");
     const listedConnections = (await f.service.listConnections(f.company.id)).map(connection => connection.id);
@@ -277,6 +279,7 @@ const support = await getEmbeddedPostgresTestSupport();
 
     // Rule 4: re-enabling restores the connector, both accounts and agent A's tools.
     await db.update(plugins).set({ status: "ready" }).where(eq(plugins.id, plugin.id));
+    invalidatePluginAppCatalogCache(db);
     expect(await f.gallerySlugs()).toContain(PLUGIN_SLUG);
     expect((await f.service.listConnections(f.company.id)).map(connection => connection.id)).toEqual(expect.arrayContaining(pluginConnectionIds));
     const restored = await f.circlebackTools(f.sessions.a.token, PLUGIN_SLUG);
@@ -287,9 +290,11 @@ const support = await getEmbeddedPostgresTestSupport();
 
     // Rule 4: an upgrade that drops the app hides it the same way.
     await db.update(plugins).set({ manifestJson: { ...fixtureManifest, apps: [] } }).where(eq(plugins.id, plugin.id));
+    invalidatePluginAppCatalogCache(db);
     expect(await f.gallerySlugs()).not.toContain(PLUGIN_SLUG);
     expect(await f.circlebackTools(f.sessions.a.token, PLUGIN_SLUG)).toEqual([]);
     await db.update(plugins).set({ manifestJson: fixtureManifest }).where(eq(plugins.id, plugin.id));
+    invalidatePluginAppCatalogCache(db);
 
     // Rule 4: uninstalling keeps the rows for audit, archived, and revokes
     // their grants and connection-owned credentials.
@@ -297,6 +302,7 @@ const support = await getEmbeddedPostgresTestSupport();
       .flatMap(grant => grant.credentialSecretRefs.map(ref => ref.secretId));
     expect(secretIdsBefore.length).toBeGreaterThan(0);
     await db.update(plugins).set({ status: "uninstalled" }).where(eq(plugins.id, plugin.id));
+    invalidatePluginAppCatalogCache(db);
     expect(await retirePluginAppConnections(db, PLUGIN_KEY)).toBe(3);
     const retired = await db.select().from(toolConnections).where(and(eq(toolConnections.companyId, f.company.id)));
     for (const row of retired) {
@@ -320,6 +326,7 @@ const support = await getEmbeddedPostgresTestSupport();
     const slug = pluginAppSlug(pluginKey, "circleback");
     await db.insert(plugins).values({ pluginKey, packageName: "@paperclipai/test-circleback-race", version: fixtureManifest.version,
       manifestJson: { ...fixtureManifest, id: pluginKey }, status: "ready" });
+    invalidatePluginAppCatalogCache(db);
     const connected = await f.service.connectGalleryApp(f.company.id, { galleryKey: slug, connectionMethodKey: "mcp-oauth" }, actor);
     await f.service.putConnectionInstalls(connected.connectionId, { installs: [] });
     const start = await f.service.startOAuth(f.company.id, connected.connectionId, { redirectUri, actor });
@@ -330,7 +337,10 @@ const support = await getEmbeddedPostgresTestSupport();
     const pausedStart = await f.service.startOAuth(f.company.id, paused.connectionId, { redirectUri, actor });
     const beforeDisable = f.provider.fetchFixture.getMockImplementation()!;
     f.provider.fetchFixture.mockImplementation(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/oauth/token")) await db.update(plugins).set({ status: "disabled" }).where(eq(plugins.pluginKey, pluginKey));
+      if (url.endsWith("/oauth/token")) {
+        await db.update(plugins).set({ status: "disabled" }).where(eq(plugins.pluginKey, pluginKey));
+        invalidatePluginAppCatalogCache(db);
+      }
       return beforeDisable(url, init);
     });
     await expect(f.service.completeOAuthCallback({ state: new URL(pausedStart.authorizationUrl).searchParams.get("state")!, code: "paused", iss: origin, redirectUri, actor }))
@@ -339,6 +349,7 @@ const support = await getEmbeddedPostgresTestSupport();
     const [pausedRow] = await db.select().from(toolConnections).where(eq(toolConnections.id, paused.connectionId));
     expect(pausedRow.status).not.toBe("archived");
     await db.update(plugins).set({ status: "ready" }).where(eq(plugins.pluginKey, pluginKey));
+    invalidatePluginAppCatalogCache(db);
     expect((await f.service.listConnections(f.company.id)).map(connection => connection.id)).toContain(paused.connectionId);
     await f.service.archiveConnection(paused.connectionId, f.company.id, actor);
 
@@ -348,7 +359,10 @@ const support = await getEmbeddedPostgresTestSupport();
     const secondStart = await f.service.startOAuth(f.company.id, second.connectionId, { redirectUri, actor });
     const original = f.provider.fetchFixture.getMockImplementation()!;
     f.provider.fetchFixture.mockImplementation(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/oauth/token")) await db.update(plugins).set({ status: "uninstalled" }).where(eq(plugins.pluginKey, pluginKey));
+      if (url.endsWith("/oauth/token")) {
+        await db.update(plugins).set({ status: "uninstalled" }).where(eq(plugins.pluginKey, pluginKey));
+        invalidatePluginAppCatalogCache(db);
+      }
       return original(url, init);
     });
     await expect(f.service.completeOAuthCallback({ state: new URL(secondStart.authorizationUrl).searchParams.get("state")!, code: "race-2", iss: origin, redirectUri, actor }))
@@ -360,6 +374,7 @@ const support = await getEmbeddedPostgresTestSupport();
     const rows = await db.select().from(toolConnections).where(eq(toolConnections.companyId, f.company.id));
     expect(rows.filter(row => row.config.sourceTemplateKey === slug && row.status !== "archived").map(row => row.id)).toEqual([connected.connectionId]);
     await db.delete(plugins).where(eq(plugins.pluginKey, pluginKey));
+    invalidatePluginAppCatalogCache(db);
   });
 
   // Live check against the real Circleback service. It never runs in CI:

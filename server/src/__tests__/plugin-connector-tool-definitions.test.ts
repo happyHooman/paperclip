@@ -9,6 +9,7 @@ import { pluginAppSlug, pluginManifestV1Schema, type PaperclipPluginManifestV1 }
 import { toolAccessService } from "../services/tool-access.js";
 import { createToolGatewayService } from "../services/tool-gateway.js";
 import { setPluginConnectorWorkers } from "../services/plugin-connector-runtime.js";
+import { invalidatePluginAppCatalogCache } from "../services/plugin-app-catalog.js";
 import { paperclipDefinedTool } from "../services/connectors/paperclip-defined-tools.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -48,13 +49,14 @@ const support = await getEmbeddedPostgresTestSupport();
     db = createDb(temp.connectionString);
   }, 60_000);
   afterAll(async () => { await temp?.cleanup(); vi.unstubAllEnvs(); if (keyDir) await rm(keyDir, { recursive: true, force: true }); });
-  afterEach(async () => { setPluginConnectorWorkers(null); await db.delete(plugins); });
+  afterEach(async () => { setPluginConnectorWorkers(null); await db.delete(plugins); invalidatePluginAppCatalogCache(db); });
 
   async function connectedReports() {
     const [company] = await db.insert(companies).values({ name: "Plugin definitions", issuePrefix: `PD${randomUUID().slice(0, 6)}` }).returning();
     await db.insert(companyMemberships).values({ companyId: company.id, principalType: "user", principalId: actor.actorId, status: "active", membershipRole: "admin" });
     const [agent] = await db.insert(agents).values({ companyId: company.id, name: "Reporter", role: "engineer", adapterType: "process" }).returning();
     await db.insert(plugins).values({ pluginKey: PLUGIN_KEY, packageName: `@test/${PLUGIN_KEY}`, version: "1.0.0", manifestJson: reportsManifest(), status: "ready" });
+    invalidatePluginAppCatalogCache(db);
     setPluginConnectorWorkers({ isRunning: () => true, getWorker: () => ({ status: "running" }), call: vi.fn() } as unknown as PluginWorkerManager);
     const service = toolAccessService(db);
     const gateway = createToolGatewayService(db, { toolActionSigningSecret: "plugin-definitions-signing" });
@@ -72,6 +74,7 @@ const support = await getEmbeddedPostgresTestSupport();
 
   async function upgradePlugin() {
     await db.update(plugins).set({ version: "1.1.0", manifestJson: reportsManifest(UPGRADED_SCHEMA, "Build a report, newest first.") as never });
+    invalidatePluginAppCatalogCache(db);
   }
 
   it("gives agents the installed plugin's current tool schema after an upgrade, without a catalog refresh", async () => {

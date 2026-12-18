@@ -27,6 +27,7 @@ import { toolAccessService } from "../services/tool-access.js";
 import { createToolGatewayService } from "../services/tool-gateway.js";
 import { setPluginConnectorWorkers } from "../services/plugin-connector-runtime.js";
 import { completeLegacyPluginToolAccess } from "../services/plugin-connector-legacy-access.js";
+import { invalidatePluginAppCatalogCache } from "../services/plugin-app-catalog.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -94,7 +95,7 @@ const support = await getEmbeddedPostgresTestSupport();
     db = createDb(temp.connectionString);
   }, 60_000);
   afterAll(async () => { await temp?.cleanup(); vi.unstubAllEnvs(); if (keyDir) await rm(keyDir, { recursive: true, force: true }); });
-  afterEach(async () => { setPluginConnectorWorkers(null); await db.delete(plugins); });
+  afterEach(async () => { setPluginConnectorWorkers(null); await db.delete(plugins); invalidatePluginAppCatalogCache(db); });
 
   async function setup(manifestJson: PaperclipPluginManifestV1 = manifest, dispatcher?: PluginToolDispatcher) {
     const [company] = await db.insert(companies).values({ name: "Plugin transport", issuePrefix: `PT${randomUUID().slice(0, 6)}` }).returning();
@@ -104,6 +105,7 @@ const support = await getEmbeddedPostgresTestSupport();
       { companyId: company.id, name: "Other", role: "engineer", adapterType: "process" },
     ]).returning();
     await db.insert(plugins).values({ pluginKey: manifestJson.id, packageName: `@test/${manifestJson.id}`, version: "1.0.0", manifestJson, status: "ready" });
+    invalidatePluginAppCatalogCache(db);
     const workers = fakeWorkers();
     setPluginConnectorWorkers(workers.manager);
     const service = toolAccessService(db);
@@ -213,6 +215,7 @@ const support = await getEmbeddedPostgresTestSupport();
     const staticTools = upgraded.apps![0]!.methods[0]!.tools as { kind: "static"; list: Array<{ name: string; risk: string }> };
     staticTools.list.find(entry => entry.name === "list_stacks")!.risk = "destructive";
     await db.update(plugins).set({ manifestJson: upgraded }).where(eq(plugins.pluginKey, PLUGIN_KEY));
+    invalidatePluginAppCatalogCache(db);
     expect((await pluginTools(f.gateway, f.a.token)).some(entry => entry.upstreamToolName === "list_stacks" && entry.connectionId === first.connectionId)).toBe(false);
     await f.service.refreshCatalog(first.connectionId, actor);
     expect((await pluginTools(f.gateway, f.a.token)).find(entry => entry.upstreamToolName === "list_stacks" && entry.connectionId === first.connectionId)?.risk).toBe("destructive");
@@ -220,6 +223,7 @@ const support = await getEmbeddedPostgresTestSupport();
     // Rule 4 still applies: a disabled plugin's connections reach no agent.
     f.workers.start();
     await db.update(plugins).set({ status: "disabled" }).where(eq(plugins.pluginKey, PLUGIN_KEY));
+    invalidatePluginAppCatalogCache(db);
     expect(await pluginTools(f.gateway, f.a.token)).toEqual([]);
   });
 

@@ -36,12 +36,56 @@ import { inferToolRisk } from "./tool-risk-inference.js";
 
 export interface PluginAppCatalog {
   /** Catalog entries for every app of every ready plugin, namespaced. */
-  definitions: AppDefinition[];
+  definitions: readonly AppDefinition[];
   /** False only for a plugin connector whose plugin or app is not available. */
   isAvailable(sourceSlug: string | null | undefined): boolean;
 }
 
-const parsedDefinitions = new Map<string, AppDefinition[]>();
+const PLUGIN_APP_CATALOG_TTL_MS = 30_000;
+
+interface PluginAppCatalogCacheEntry {
+  generation: number;
+  cached?: {
+    catalog: PluginAppCatalog;
+    expiresAt: number;
+    globalGeneration: number;
+  };
+  inFlight?: {
+    generation: number;
+    globalGeneration: number;
+    promise: Promise<PluginAppCatalog>;
+  };
+}
+
+const parsedDefinitions = new Map<string, readonly AppDefinition[]>();
+const catalogCacheByDb = new WeakMap<object, PluginAppCatalogCacheEntry>();
+let globalCatalogGeneration = 0;
+
+function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) {
+    return value;
+  }
+  Object.freeze(value);
+  for (const entry of Object.values(value as Record<string, unknown>)) {
+    deepFreeze(entry);
+  }
+  return value;
+}
+
+export function invalidatePluginAppCatalogCache(db?: Db): void {
+  if (!db) {
+    globalCatalogGeneration += 1;
+    return;
+  }
+  const existing = catalogCacheByDb.get(db as object);
+  if (existing) {
+    existing.generation += 1;
+    existing.cached = undefined;
+    existing.inFlight = undefined;
+  } else {
+    catalogCacheByDb.set(db as object, { generation: 1 });
+  }
+}
 
 type PluginManifestFields = {
   displayName?: string;
@@ -51,7 +95,10 @@ type PluginManifestFields = {
   tools?: ReadonlyArray<{ name: string; displayName: string; description: string; parametersSchema?: Record<string, unknown> }>;
 };
 
-const ALL_AVAILABLE: PluginAppCatalog = { definitions: [], isAvailable: () => true };
+const ALL_AVAILABLE: PluginAppCatalog = Object.freeze({
+  definitions: Object.freeze([] as AppDefinition[]),
+  isAvailable: () => true,
+});
 
 export const LEGACY_PLUGIN_TOOLS_APP_SLUG = "default";
 
@@ -127,8 +174,7 @@ export function pluginRowAppDefinitions(row: {
   return definitions;
 }
 
-/** Read every ready plugin's apps and refresh the shared catalog lookups. */
-export async function loadPluginAppCatalog(db: Db): Promise<PluginAppCatalog> {
+async function fetchPluginAppCatalog(db: Db): Promise<PluginAppCatalog> {
   const rows = await db
     .select({ pluginKey: plugins.pluginKey, status: plugins.status, manifestJson: plugins.manifestJson })
     .from(plugins)
@@ -136,23 +182,75 @@ export async function loadPluginAppCatalog(db: Db): Promise<PluginAppCatalog> {
       eq(plugins.status, "ready"),
       sql`(${plugins.manifestJson}->'capabilities' @> '["connectors.provide"]'::jsonb or ${plugins.manifestJson}->'capabilities' @> '["agent.tools.register"]'::jsonb)`,
     ));
-  const definitions = rows.flatMap((row) => {
-    // Parsing is the costly part; reuse it while the manifest is unchanged.
+  const definitions = Object.freeze(rows.flatMap((row) => {
     const key = `${row.pluginKey}\u0000${createHash("sha256").update(JSON.stringify(row.manifestJson)).digest("hex")}`;
     let cached = parsedDefinitions.get(key);
     if (!cached) {
-      cached = pluginRowAppDefinitions(row);
+      cached = deepFreeze(pluginRowAppDefinitions(row));
       if (parsedDefinitions.size > 500) parsedDefinitions.clear();
       parsedDefinitions.set(key, cached);
     }
     return cached;
-  });
-  setPluginAppDefinitions(definitions);
+  }));
   const available = new Set(definitions.map((app) => app.slug));
-  return {
+  return Object.freeze({
     definitions,
-    isAvailable: (sourceSlug) => !isPluginAppSlug(sourceSlug) || available.has(sourceSlug!),
+    isAvailable: (sourceSlug: string | null | undefined) => !isPluginAppSlug(sourceSlug) || available.has(sourceSlug!),
+  });
+}
+
+/** Read every ready plugin's apps and refresh the shared catalog lookups. */
+export async function loadPluginAppCatalog(db: Db): Promise<PluginAppCatalog> {
+  let entry = catalogCacheByDb.get(db as object);
+  if (!entry) {
+    entry = { generation: 0 };
+    catalogCacheByDb.set(db as object, entry);
+  }
+  const now = Date.now();
+  const startGlobalGen = globalCatalogGeneration;
+  if (
+    entry.cached
+    && entry.cached.globalGeneration === startGlobalGen
+    && entry.cached.expiresAt > now
+  ) {
+    return entry.cached.catalog;
+  }
+  if (
+    entry.inFlight
+    && entry.inFlight.generation === entry.generation
+    && entry.inFlight.globalGeneration === startGlobalGen
+  ) {
+    return entry.inFlight.promise;
+  }
+  const startGen = entry.generation;
+  const promise = fetchPluginAppCatalog(db).then(
+    (catalog) => {
+      if (entry.inFlight?.promise === promise) {
+        entry.inFlight = undefined;
+      }
+      if (entry.generation === startGen && globalCatalogGeneration === startGlobalGen) {
+        setPluginAppDefinitions(catalog.definitions);
+        entry.cached = {
+          catalog,
+          expiresAt: Date.now() + PLUGIN_APP_CATALOG_TTL_MS,
+          globalGeneration: startGlobalGen,
+        };
+      }
+      return catalog;
+    },
+    (error) => {
+      if (entry.inFlight?.promise === promise) {
+        entry.inFlight = undefined;
+      }
+      throw error;
+    },
+  );
+  entry.inFlight = {
+    generation: startGen,
+    globalGeneration: startGlobalGen,
+    promise,
   };
+  return promise;
 }
 
 /**

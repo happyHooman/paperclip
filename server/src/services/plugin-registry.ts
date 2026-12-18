@@ -38,6 +38,7 @@ import { conflict, notFound } from "../errors.js";
 import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
 import { TERMINAL_WORKSPACE_PLUGIN_HINT } from "./terminal-workspace-work.js";
 import { announcePluginManifestChange } from "./plugin-manifest-revision.js";
+import { invalidatePluginAppCatalogCache } from "./plugin-app-catalog.js";
 
 function sameBundledPluginRegistration(existing: typeof plugins.$inferSelect, packageName: string, manifest: PaperclipPluginManifestV1): boolean {
   return existing.pluginKey === manifest.id && existing.packageName === packageName && existing.version === manifest.version && isDeepStrictEqual(existing.manifestJson, manifest);
@@ -101,7 +102,7 @@ export function pluginRegistryService(db: Db) {
       await notifyPluginAvailability(tx);
       if (reconsiderWorkspaces) await notifyDeliveryWork(tx, DELIVERY_QUEUES.terminalWorkspaces, TERMINAL_WORKSPACE_PLUGIN_HINT);
       return write(tx as unknown as Db);
-    });
+    }).finally(() => invalidatePluginAppCatalogCache());
   }
 
   // Only an explicit manifest change or uninstall withdraws a managed
@@ -199,7 +200,10 @@ export function pluginRegistryService(db: Db) {
           await reconcileSkillDeclarations(tx, existing.id, manifest);
           return row ?? null;
         })
-          .finally(announcePluginManifestChange);
+          .finally(() => {
+            announcePluginManifestChange();
+            invalidatePluginAppCatalogCache();
+          });
       }
 
       const installOrder = await nextInstallOrder();
@@ -222,6 +226,7 @@ export function pluginRegistryService(db: Db) {
           ? insertion.onConflictDoNothing({ target: plugins.pluginKey })
           : insertion).returning();
         announcePluginManifestChange();
+        invalidatePluginAppCatalogCache();
         if (rows[0]) return rows[0];
         const concurrent = await getByKey(manifest.id);
         if (concurrent && concurrent.status !== "uninstalled" && sameBundledPluginRegistration(concurrent, input.packageName, manifest)) return concurrent;
@@ -371,7 +376,10 @@ export function pluginRegistryService(db: Db) {
           .where(eq(plugins.id, id))
           .returning()
           .then((rows) => rows[0] ?? null);
-      }).finally(announcePluginManifestChange);
+      }).finally(() => {
+        announcePluginManifestChange();
+        invalidatePluginAppCatalogCache();
+      });
     },
 
     // ----- Config ---------------------------------------------------------
