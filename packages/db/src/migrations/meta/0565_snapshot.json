@@ -1,6 +1,6 @@
 {
-  "id": "9b8bbe3a-27da-4a8d-ad58-fece533b5768",
-  "prevId": "3cc6c550-a67d-4cca-919c-01c78318e939",
+  "id": "0aeceb36-eb62-455f-83ad-bc14a1357882",
+  "prevId": "30e7f99f-ce0e-4f7f-9a3e-b32a45460343",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4781,6 +4781,28 @@
           ],
           "isUnique": false,
           "where": "\"agent_wakeup_requests\".\"requested_by_actor_type\" = 'system' AND \"agent_wakeup_requests\".\"requested_by_actor_id\" LIKE 'native-status-wake-dispatch:%'",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_wakeup_requests_company_idempotency_key_idx": {
+          "name": "agent_wakeup_requests_company_idempotency_key_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"agent_wakeup_requests\".\"idempotency_key\" IS NOT NULL",
           "concurrently": true,
           "method": "btree",
           "with": {}
@@ -11542,6 +11564,34 @@
           "method": "btree",
           "with": {}
         },
+        "chat_actions_inbound_wakeup_work_idx": {
+          "name": "chat_actions_inbound_wakeup_work_idx",
+          "columns": [
+            {
+              "expression": "delivery_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "endpoint_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"chat_actions\".\"kind\" = 'inbound_wakeup' AND \"chat_actions\".\"delivery_id\" IS NOT NULL AND \"chat_actions\".\"status\" IN ('issued', 'processing')",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
         "chat_actions_confirmation_recovery_idx": {
           "name": "chat_actions_confirmation_recovery_idx",
           "columns": [
@@ -14114,6 +14164,61 @@
           "concurrently": true,
           "method": "btree",
           "with": {}
+        },
+        "chat_message_links_company_conversation_direction_idx": {
+          "name": "chat_message_links_company_conversation_direction_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "direction",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "comment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "chat_message_links_company_publication_idx": {
+          "name": "chat_message_links_company_publication_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "publication_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"chat_message_links\".\"publication_id\" is not null",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -14408,6 +14513,88 @@
           ],
           "isUnique": false,
           "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "chat_publications_company_conversation_created_idx": {
+          "name": "chat_publications_company_conversation_created_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "chat_publications_company_conversation_open_idx": {
+          "name": "chat_publications_company_conversation_open_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"chat_publications\".\"state\" IN ('pending', 'streaming', 'retry', 'delivery_unknown', 'failed', 'awaiting_consent')",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "chat_publications_company_issue_created_idx": {
+          "name": "chat_publications_company_issue_created_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": true,
           "method": "btree",
           "with": {}
         },
@@ -22591,6 +22778,12 @@
         },
         "repository_skill_path": {
           "name": "repository_skill_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repository_wrapper": {
+          "name": "repository_wrapper",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -35444,6 +35637,22 @@
           "concurrently": false,
           "method": "gin",
           "with": {}
+        },
+        "execution_workspace_snapshots_pending_unpublished_id_idx": {
+          "name": "execution_workspace_snapshots_pending_unpublished_id_idx",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"execution_workspace_snapshots\".\"status\" = 'pending' AND \"execution_workspace_snapshots\".\"object_key\" IS NULL",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -35745,6 +35954,60 @@
           ],
           "isUnique": false,
           "where": "\"execution_workspaces\".\"metadata\" ? 'remoteWorkspaceAbandonedEpochs'",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "execution_workspaces_remote_dirty_id_idx": {
+          "name": "execution_workspaces_remote_dirty_id_idx",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "(\"execution_workspaces\".\"metadata\"->'remoteWorkspace'->>'dirty') = 'true'",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "execution_workspaces_git_cache_expiration_pending_id_idx": {
+          "name": "execution_workspaces_git_cache_expiration_pending_id_idx",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"execution_workspaces\".\"metadata\" ? 'gitCacheExpiration' AND coalesce(\"execution_workspaces\".\"metadata\"->'gitCacheExpiration'->>'completed', 'false') <> 'true'",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "execution_workspaces_company_remote_lease_idx": {
+          "name": "execution_workspaces_company_remote_lease_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "((\"metadata\"->'remoteWorkspace'->'location'->>'leaseId'))",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "(\"execution_workspaces\".\"metadata\"->'remoteWorkspace'->'location'->>'leaseId') IS NOT NULL",
           "concurrently": true,
           "method": "btree",
           "with": {}
@@ -41897,6 +42160,28 @@
           ],
           "isUnique": false,
           "where": "\"heartbeat_runs\".\"cost_accounting_pending\" = true",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "heartbeat_runs_company_late_receipt_pending_idx": {
+          "name": "heartbeat_runs_company_late_receipt_pending_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "(\"heartbeat_runs\".\"usage_json\"->>'accountingLateReceiptPending') = 'true'",
           "concurrently": true,
           "method": "btree",
           "with": {}
@@ -76840,6 +77125,22 @@
           ],
           "isUnique": false,
           "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "workspace_operations_active_or_uncertain_id_idx": {
+          "name": "workspace_operations_active_or_uncertain_id_idx",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"workspace_operations\".\"status\" NOT IN ('succeeded', 'failed', 'cancelled') OR (\"workspace_operations\".\"metadata\"->>'uncertain') = 'true'",
+          "concurrently": true,
           "method": "btree",
           "with": {}
         }
